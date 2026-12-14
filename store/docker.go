@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/distribution/reference"
+	"github.com/docker/cli/cli/config"
+	"github.com/docker/cli/cli/config/credentials"
 	"github.com/moby/moby/client"
 )
 
@@ -22,11 +26,40 @@ func NewDockerClient(ctx context.Context) (*dockerClient, error) {
 	return &dockerClient{cli}, nil
 }
 
-// Pull pulls ref from its upstream registry into our local docker store and
-// blocks until the pull completes. This will wind up using whatever credentials
-// the docker daemon is configured with.
+// Pull pulls ref from its upstream registry into the local Docker store.
 func (s *dockerClient) Pull(ctx context.Context, ref string) error {
-	resp, err := s.ImagePull(ctx, ref, client.ImagePullOptions{})
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return err
+	}
+	registry := reference.Domain(named)
+	cfg, err := config.Load(config.Dir())
+	if err != nil {
+		return err
+	}
+	auth, err := cfg.GetAuthConfig(registry)
+	if err != nil {
+		return err
+	}
+	if auth.Username == "" && auth.Password == "" && auth.IdentityToken == "" && auth.RegistryToken == "" {
+		all, err := cfg.GetAllCredentials()
+		if err != nil {
+			return err
+		}
+		for key, candidate := range all {
+			host := credentials.ConvertToHostname(key)
+			alias, err := reference.ParseNormalizedNamed(host + "/regi-auth")
+			if err == nil && reference.Domain(alias) == registry {
+				auth = candidate
+				break
+			}
+		}
+	}
+	encoded, err := json.Marshal(auth)
+	if err != nil {
+		return err
+	}
+	resp, err := s.ImagePull(ctx, ref, client.ImagePullOptions{RegistryAuth: base64.URLEncoding.EncodeToString(encoded)})
 	if err != nil {
 		return fmt.Errorf("image pull %q: %w", ref, err)
 	}

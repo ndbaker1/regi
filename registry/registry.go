@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/distribution/reference"
 	"github.com/ndbaker1/regi/store"
 )
 
@@ -67,6 +69,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
 			return
 		}
+		values, present := r.URL.Query()["ns"]
+		if present {
+			if len(values) != 1 || !validRegistry(values[0]) {
+				h.writeError(w, http.StatusBadRequest, "NAME_INVALID", "invalid registry namespace")
+				return
+			}
+			path = values[0] + "/" + path
+		}
 		// try to match known suffixes.
 		if name, ref, ok := matchSuffix(path, sepManifests); ok {
 			h.handleManifest(w, r, name, ref)
@@ -78,6 +88,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
 		}
 	}
+}
+
+func validRegistry(host string) bool {
+	if host == "" || strings.ContainsAny(host, "/@?# ") {
+		return false
+	}
+	u, err := url.Parse("https://" + host)
+	if err != nil || u.Host != host || u.Hostname() == "" {
+		return false
+	}
+	named, err := reference.ParseNormalizedNamed(host + "/regi-validation")
+	return err == nil && reference.Domain(named) == host
 }
 
 // handleV2Check implements GET /v2/ -- the version check endpoint.

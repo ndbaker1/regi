@@ -131,6 +131,12 @@ func (s *Store) resolveFullRef(ctx context.Context, repo, ref string) (string, e
 		return bare, nil
 	}
 
+	// Qualified references must not resolve to another registry.
+	first, _, _ := strings.Cut(repo, "/")
+	if strings.ContainsAny(first, ".:") || first == "localhost" {
+		return "", fmt.Errorf("reference does not exist: %s", bare)
+	}
+
 	// Slow path: scan the image list for entries whose path matches and try
 	// each domain-qualified variant.
 	result, err := s.client.ImageList(ctx, client.ImageListOptions{All: true})
@@ -199,9 +205,16 @@ func (s *Store) Tags(ctx context.Context, repo string) ([]string, error) {
 			if err != nil {
 				continue
 			}
-			if r == repo {
-				tags = append(tags, t)
+			first, _, _ := strings.Cut(repo, "/")
+			if strings.ContainsAny(first, ".:") || first == "localhost" {
+				named, err := reference.ParseNormalizedNamed(rt)
+				if err != nil || reference.Domain(named)+"/"+reference.Path(named) != repo {
+					continue
+				}
+			} else if r != repo {
+				continue
 			}
+			tags = append(tags, t)
 		}
 	}
 	if len(tags) == 0 {
